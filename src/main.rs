@@ -1,40 +1,10 @@
-const RED: &str = "\x1b[31m";
-const RESET: &str = "\x1b[0m";
+use kronos::browser::Browser;
+use kronos::init::{Arg, Config, INTRO, RED, RESET, USAGE};
 
-const USAGE: &str = "\x1b[34mUSAGE:\x1b[0m kronos <start | pause | stop | help>";
-const SYNOPSIS: &str = "Kronos, A simple way to manage your personio.com time-tracking needs.";
-
-enum Arg {
-    Start,
-    Pause,
-    Stop,
-    Help,
-}
-
-fn parse_args() -> Arg {
-    let mut args = std::env::args().skip(1);
-    match (args.next(), args.next()) {
-        (Some(cmd), None) => match cmd.to_lowercase().as_str() {
-            "start" => Arg::Start,
-            "pause" => Arg::Pause,
-            "stop" => Arg::Stop,
-            "help" => Arg::Help,
-            _ => {
-                eprintln!("{RED}ERROR:{RESET} Unknown argument");
-                eprintln!("{USAGE}");
-                std::process::exit(2);
-            }
-        },
-        _ => {
-            eprintln!("ERROR: Expected exactly one argument");
-            eprintln!("{USAGE}");
-            std::process::exit(2);
-        }
-    }
-}
-
-fn main() {
-    match parse_args() {
+#[tokio::main]
+async fn main() -> Result<(), fantoccini::error::CmdError> {
+    let config = Config::load_and_parse();
+    match Arg::parse() {
         Arg::Start => {
             println!("Starting tracking...")
         }
@@ -45,7 +15,51 @@ fn main() {
             println!("Stopping tracking...")
         }
         Arg::Help => {
-            println!("{SYNOPSIS}\n{USAGE}");
+            println!("{INTRO}\n{USAGE}");
         }
     }
+
+    let client = fantoccini::ClientBuilder::native()
+        .connect("http://localhost:4444")
+        .await
+        .expect("Failed to connect to WebDriver");
+
+    let url = url::Url::parse(&config.personio_host).or(url::Url::parse(
+        format!("https://{}", &config.personio_host).as_str(),
+    ))?;
+
+    client.goto(url.as_str()).await?;
+
+    let url = client.current_url().await?;
+    let host = url.host_str().unwrap_or("");
+    if host != "login.personio.com" {
+        eprintln!("{RED}ERROR:{RESET} Expected redirect to login.personio.com, got {host}");
+        std::process::exit(1);
+    }
+
+    client
+        .find(fantoccini::Locator::Id("username"))
+        .await?
+        .send_keys(&config.user)
+        .await?;
+
+    client
+        .find(fantoccini::Locator::Css("._button-login-id"))
+        .await?
+        .click()
+        .await?;
+
+    client
+        .find(fantoccini::Locator::Id("password"))
+        .await?
+        .send_keys(&config.password)
+        .await?;
+
+    client
+        .find(fantoccini::Locator::Css("._button-login-password"))
+        .await?
+        .click()
+        .await?;
+
+    Ok(())
 }
